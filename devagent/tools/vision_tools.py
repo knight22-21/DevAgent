@@ -18,6 +18,8 @@ import mimetypes
 from pathlib import Path
 from typing import Any
 
+from devagent.tools.file_tools import _safe_resolve
+
 # Sentinel shared with devagent/core/llm.py message converters
 IMAGE_SENTINEL = "\n__image__:"
 
@@ -40,7 +42,10 @@ def register_vision_tools(
         path = args.get("path", "").strip()
         if not path:
             return "[error] path is required"
-        target = Path(project_root) / path
+        try:
+            target = _safe_resolve(project_root, path)
+        except ValueError as exc:
+            return f"[error] {exc}"
         if not target.exists():
             return f"[error] File not found: {path}"
         ext = target.suffix.lower()
