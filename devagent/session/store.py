@@ -271,13 +271,13 @@ def copy_session_events(
     to_id: str,
     db_path: Path | None = None,
 ) -> int:
-    """Copy all events from one session to another, re-sequencing from the target's first free seq.
+    """Copy events from one session to another, re-sequencing from the target's first free seq.
 
-    The target is read and written inside one ``BEGIN IMMEDIATE`` transaction, as ``append_event`` does:
-    without the lock two copiers interleave their inserts and the target ends up with duplicate ``seq``
-    values, and the sequence is taken from the target's own ``MAX(seq)`` rather than from ``enumerate``,
-    so a copy into a session that already has events appends after them instead of colliding at seq 0.
-    An empty target still resequences from 0.
+    The target is read and written inside one ``BEGIN IMMEDIATE`` transaction, as ``append_event``
+    does: without the lock two copiers interleave their inserts and the target ends up with
+    duplicate ``seq`` values. The sequence is taken from the target's own ``MAX(seq)`` rather than
+    from ``enumerate``, so a copy into a session that already has events appends after them
+    instead of colliding at seq 0. An empty target still resequences from 0.
 
     Returns the number of events copied.
     """
