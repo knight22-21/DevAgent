@@ -96,7 +96,9 @@ class Worker:
     # ------------------------------------------------------------------
 
     def run(self) -> WorkerResult:
+        from devagent.agent import permissions as perm_registry
         from devagent.agent.loop import AgentLoop, ErrorEvent, FinalAnswerEvent
+        from devagent.agent.permissions import PermissionManager
         from devagent.agent.system_prompt import build_worker_system_prompt
         from devagent.core.llm import LLMClient
         from devagent.session.budget import TokenBudget
@@ -104,6 +106,8 @@ class Worker:
         from devagent.session.memory import MemoryBlock
         from devagent.tools.registry import ToolRegistry, build_registry
 
+        permission_mgr = None
+        session_id = ""
         try:
             mgr = SessionManager()
             session_id = mgr.new(
@@ -113,6 +117,15 @@ class Worker:
                 title=f"[worker:{self._task.worker_type}] {self._task.description[:60]}",
             )
             self._task.assigned_session = session_id
+
+            # Issue #131: the loop only gates a tool call when it is given a manager
+            # (loop.py:381), so a worker without one ran ungated: no ask, and
+            # POST /api/v1/sessions/<id>/approve had nothing in the registry to resolve.
+            # interactive=False keeps today's decisions for a worker with no rules -- an
+            # unmatched call answers allow, as it did when the gate was skipped -- while an
+            # explicit ask or deny rule now takes effect and can be answered from outside.
+            permission_mgr = PermissionManager(interactive=False)
+            perm_registry.register(session_id, permission_mgr)
 
             registry: ToolRegistry = build_registry(
                 project_root=self._project_root,
@@ -148,6 +161,7 @@ class Worker:
                     else self._cfg.agent.max_repair_iterations
                 ),
                 loop_detection=True,
+                permission_mgr=permission_mgr,
             )
 
             # Phase 14: register orchestration tools when coordinator session is known
@@ -207,6 +221,9 @@ class Worker:
                 output="",
                 error=str(exc),
             )
+        finally:
+            if permission_mgr is not None:
+                perm_registry.unregister(session_id)
 
     def run_in_thread(self) -> threading.Thread:
         self._thread = threading.Thread(target=self._run_and_store, daemon=True)
