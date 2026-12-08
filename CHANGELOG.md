@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+**`copy_session_events()` no longer produces duplicate `seq` values under concurrent copies**
+- it inserted the copied events with `enumerate()`'s index starting at 0, inside a transaction with no write lock, so two copiers into the same target interleaved and the target ended up holding every `seq` several times — four threads copying an 8-event source left 32 rows at `0,0,0,0,1,1,1,…` with no error reported to any caller, because the `events` table has no `UNIQUE(session_id, seq)`
+- it now takes the write lock (`BEGIN IMMEDIATE`, the way `append_event()` already did) **and** allocates from the target's own `MAX(seq)`, so a second copier continues after the first instead of overwriting its sequence; an empty target still resequences from 0, and a copy into a session that already has events appends after them
+- 2 tests in `tests/test_event_seq_concurrency.py`: four threads into one target, and a copy into a non-empty target
+
 **A rejected config file no longer silently becomes defaults**
 - `load_config()` wrapped model construction in `except Exception: return DevAgentConfig()`, so a misspelled enum, an out-of-range value or a wrong type was discarded without a word and the agent ran with values the user never chose
 - it now raises `ConfigError` naming the file that failed, for both an unparseable TOML file and a value that fails validation; a *missing* file still falls back to defaults, which is not an error
