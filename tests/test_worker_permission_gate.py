@@ -21,9 +21,13 @@ SESSION_ID = "worker-session-1"
 
 
 class _FakeRegistry:
-    def __init__(self) -> None:
-        self.get_definitions = lambda: []
-        self.get_restricted_definitions = lambda names: []
+    """Stands in for ToolRegistry; Worker.run assigns get_definitions on the instance."""
+
+    def get_definitions(self) -> list:
+        return []
+
+    def get_restricted_definitions(self, names) -> list:
+        return []
 
 
 class _FakeSessionManager:
@@ -107,8 +111,8 @@ def test_the_worker_hands_the_loop_a_manager_and_registers_it() -> None:
     assert result.success is True, result.error
     manager = kwargs.get("permission_mgr")
     assert manager is not None, "the loop was built without a permission manager"
-    assert seen_registered["mgr"] is manager, "the manager was not in the registry while the worker ran"
-    assert perm_registry.get(SESSION_ID) is None, "the manager was left in the registry after the run"
+    assert seen_registered["mgr"] is manager, "the manager was not registered while the worker ran"
+    assert perm_registry.get(SESSION_ID) is None, "the manager was left in the registry"
 
 
 def test_a_worker_with_no_rules_decides_as_it_did_when_the_gate_was_skipped() -> None:
@@ -143,7 +147,7 @@ def test_an_ask_rule_now_asks_and_the_gate_is_reachable() -> None:
 
     assert manager.check("write_file", {"path": "a.txt"}) == "ask"
     assert perm_registry.get(SESSION_ID) is None
-    # a manager in the registry is what /approve resolves against; the rule itself is asked either way
+    # a manager in the registry is what /approve resolves against; the rule itself asks either way
     assert manager.check("read_file", {"path": "a.txt"}) == "allow"
 
 
