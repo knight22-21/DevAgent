@@ -27,11 +27,11 @@ def _sessions(count, project="/p", status=None):
     for i in range(count):
         rows.append(
             {
-                "id": "s-%04d" % i,
+                "id": f"s-{i:04d}",
                 "project": project,
                 "model": "m",
                 "provider": "p",
-                "title": "t%d" % i,
+                "title": f"t{i}",
                 "created_at": 1.0,
                 "updated_at": float(count - i),   # newest first, so id order is the scan order
                 "metadata": {"status": status} if status else {},
@@ -79,7 +79,7 @@ def test_the_tail_of_a_large_table_is_reachable(monkeypatch) -> None:
     page = fastapi_app.v1_sessions(limit=20, offset=500)
 
     assert page["total"] == 520, page["total"]
-    assert [s["id"] for s in page["sessions"]] == ["s-%04d" % i for i in range(500, 520)]
+    assert [s["id"] for s in page["sessions"]] == [f"s-{i:04d}" for i in range(500, 520)]
 
 
 def test_total_counts_every_session_not_the_first_page(monkeypatch) -> None:
@@ -88,7 +88,7 @@ def test_total_counts_every_session_not_the_first_page(monkeypatch) -> None:
     page = fastapi_app.v1_sessions(limit=20, offset=0)
 
     assert page["total"] == 520, page["total"]
-    assert [s["id"] for s in page["sessions"]] == ["s-%04d" % i for i in range(20)]
+    assert [s["id"] for s in page["sessions"]] == [f"s-{i:04d}" for i in range(20)]
 
 
 def test_the_window_is_the_requested_one(monkeypatch) -> None:
@@ -96,7 +96,7 @@ def test_the_window_is_the_requested_one(monkeypatch) -> None:
 
     page = fastapi_app.v1_sessions(limit=5, offset=17)
 
-    assert [s["id"] for s in page["sessions"]] == ["s-%04d" % i for i in range(17, 22)]
+    assert [s["id"] for s in page["sessions"]] == [f"s-{i:04d}" for i in range(17, 22)]
     assert page["total"] == 40
 
 
