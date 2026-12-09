@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+**`GET /api/v1/sessions` pages over every session, not a fixed first 500**
+- `v1_sessions()` read one fixed page (`list_sessions(limit=500)`) and sliced it in Python, so `limit` and `offset` only worked inside that page: with 520 sessions the answer reported `total: 500` and `offset=500` returned nothing, because rows past the first 500 were never read
+- it now walks the table in 500-row reads through a new `offset` argument on `store.list_sessions()`, counts `total` over every matching row, and keeps the requested window; the token and orchestrate lookups run only for the rows returned, in `IN (...)` lists of at most 900 ids instead of one list the width of the whole page
+- 7 tests in `tests/test_v1_sessions_paging.py`, none of which touch a database file: the tail of a 520-row table, `total`, the window, the `IN` width over 1,200 rows, and the status and project filters
+
+**A worker's tool calls are no longer ungated, and its approvals are reachable**
+- `AgentLoop.run` consults a permission manager only when it is given one (`loop.py:381`), and `Worker.run()` built its loop with none, so every orchestrate worker ran with no gate at all: no `ApprovalNeededEvent`, no decision, and nothing in `perm_registry` for `POST /api/v1/sessions/<id>/approve` to resolve
+- the worker now creates a `PermissionManager(interactive=False)`, hands it to the loop, registers it under the worker's session id and unregisters it in a `finally`; a worker with no rules decides exactly as it did before (an unmatched call is allowed), while an explicit `ask` or `deny` rule now takes effect and an approval can be answered from outside the worker before the call's timeout
+- 4 tests in `tests/test_worker_permission_gate.py`
+
+**`copy_session_events()` no longer produces duplicate `seq` values under concurrent copies**
+- it inserted the copied events with `enumerate()`'s index starting at 0, inside a transaction with no write lock, so two copiers into the same target interleaved and the target ended up holding every `seq` several times — four threads copying an 8-event source left 32 rows at `0,0,0,0,1,1,1,…` with no error reported to any caller, because the `events` table has no `UNIQUE(session_id, seq)`
+- it now takes the write lock (`BEGIN IMMEDIATE`, the way `append_event()` already did) **and** allocates from the target's own `MAX(seq)`, so a second copier continues after the first instead of overwriting its sequence; an empty target still resequences from 0, and a copy into a session that already has events appends after them
+- 2 tests in `tests/test_event_seq_concurrency.py`: four threads into one target, and a copy into a non-empty target
+
 **A rejected config file no longer silently becomes defaults**
 - `load_config()` wrapped model construction in `except Exception: return DevAgentConfig()`, so a misspelled enum, an out-of-range value or a wrong type was discarded without a word and the agent ran with values the user never chose
 - it now raises `ConfigError` naming the file that failed, for both an unparseable TOML file and a value that fails validation; a *missing* file still falls back to defaults, which is not an error
