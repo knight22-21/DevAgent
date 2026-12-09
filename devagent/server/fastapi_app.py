@@ -235,6 +235,11 @@ def v1_status() -> dict:
     }
 
 
+# How the sessions list walks the table: rows per read, and ids per IN list (SQLite's limit is 999).
+_SESSION_SCAN = 500
+_MAX_IDS = 900
+
+
 @app.get("/api/v1/sessions")
 def v1_sessions(
     status: str | None = None,
@@ -242,43 +247,59 @@ def v1_sessions(
     limit: int = 20,
     offset: int = 0,
 ) -> dict:
-    raw = session_store.list_sessions(limit=500)
-    if not raw:
-        return {"sessions": [], "total": 0}
+    """Sessions newest first, filtered, with `limit`/`offset` over the whole result.
 
-    ids = [s["id"] for s in raw]
-    placeholders = ",".join("?" * len(ids))
+    The table is walked in `_SESSION_SCAN`-row pages instead of one fixed first page: reading a
+    fixed number and slicing it in Python hid every session past that number and made `offset`
+    meaningless beyond it (issue #130). Status stays derived per row — `_derive_status` is what a
+    status means — so a `status=` filter still costs a walk; `total` counts every matching row.
+    """
+    total = 0
+    window: list[dict] = []
+    seen = 0
+    while True:
+        page = session_store.list_sessions(limit=_SESSION_SCAN, offset=seen)
+        if not page:
+            break
+        seen += len(page)
+        for row in page:
+            s = dict(row)
+            s["status"] = _derive_status(s)
+            if status and s["status"] != status:
+                continue
+            if project and project.lower() not in (s.get("project") or "").lower():
+                continue
+            total += 1
+            if offset <= total - 1 < offset + limit:
+                window.append(s)
 
-    with _db() as conn:
-        token_rows = conn.execute(
-            f"SELECT session_id, SUM(tokens_in), SUM(tokens_out) "
-            f"FROM events WHERE session_id IN ({placeholders}) GROUP BY session_id",
-            ids,
-        ).fetchall()
-        orchestrate_rows = conn.execute(
-            f"SELECT DISTINCT session_id FROM task_graph WHERE session_id IN ({placeholders})",
-            ids,
-        ).fetchall()
+    token_map: dict[str, tuple[int, int]] = {}
+    orchestrate_ids: set[str] = set()
+    ids = [s["id"] for s in window]
+    for start in range(0, len(ids), _MAX_IDS):
+        chunk = ids[start:start + _MAX_IDS]
+        placeholders = ",".join("?" * len(chunk))
+        with _db() as conn:
+            for r in conn.execute(
+                f"SELECT session_id, SUM(tokens_in), SUM(tokens_out) "
+                f"FROM events WHERE session_id IN ({placeholders}) GROUP BY session_id",
+                chunk,
+            ):
+                token_map[r[0]] = (int(r[1] or 0), int(r[2] or 0))
+            for r in conn.execute(
+                f"SELECT DISTINCT session_id FROM task_graph WHERE session_id IN ({placeholders})",
+                chunk,
+            ):
+                orchestrate_ids.add(r[0])
 
-    token_map = {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in token_rows}
-    orchestrate_ids = {r[0] for r in orchestrate_rows}
-
-    result = []
-    for s in raw:
-        s = dict(s)
+    for s in window:
         t_in, t_out = token_map.get(s["id"], (0, 0))
         s["token_input"] = t_in
         s["token_output"] = t_out
         s["cost_usd"] = _estimate_cost(s.get("model", ""), t_in, t_out)
-        s["status"] = _derive_status(s)
         s["is_orchestrate"] = s["id"] in orchestrate_ids
-        if status and s["status"] != status:
-            continue
-        if project and project.lower() not in (s.get("project") or "").lower():
-            continue
-        result.append(s)
 
-    return {"sessions": result[offset: offset + limit], "total": len(result)}
+    return {"sessions": window, "total": total}
 
 
 @app.get("/api/v1/sessions/{session_id}")
