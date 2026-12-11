@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+**`read_image` can no longer read files outside the project root**
+- it resolved its path with `Path(project_root) / path`, so `../secret.png` or any absolute path outside the project was read, base64-encoded and handed to the model, while `read_file`, `write_file`, `edit_file`, `list_files` and the notebook tools all went through `file_tools._safe_resolve()`
+- it now uses that same guard, so a path outside the root returns `[error] Path ... escapes project root and all extra dirs` and the file is never opened; a path inside the root behaves exactly as before
+- 4 tests in `tests/test_vision_tool_containment.py`: relative traversal, an absolute path outside, an image inside the project still loading, and a missing in-root file still saying not found
+
 **A rejected config file no longer silently becomes defaults**
 - `load_config()` wrapped model construction in `except Exception: return DevAgentConfig()`, so a misspelled enum, an out-of-range value or a wrong type was discarded without a word and the agent ran with values the user never chose
 - it now raises `ConfigError` naming the file that failed, for both an unparseable TOML file and a value that fails validation; a *missing* file still falls back to defaults, which is not an error
